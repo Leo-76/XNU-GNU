@@ -24,14 +24,31 @@ Le noyau n'utilise qu'un processeur, dans tous les modes.
 
 ## Les sources
 
-| Dossier | Contenu |
-|---|---|
-| `chargeur/` | le menu : écran, touches, menu, lancement du noyau |
-| `commun/noyau/` | le noyau (mémoire, processus, fichiers, terminal...) |
-| `commun/lib/`, `commun/lib/sys/` | la bibliothèque ; un fichier par appel système |
-| `commun/sh/` | le shell : lire, découper, jokers, internes, exécuter |
-| `commun/cmd/` | les commandes identiques des deux côtés, une par fichier |
-| `xnu/`, `gnu/` | `noyau/`, `lib/`, `cmd/` : seulement ce qui diffère |
+L'arborescence reprend les **noms de dossiers** d'UNIX V7 (`usr/sys`, `usr/src/cmd`,
+`usr/src/libc`, `usr/include`) ; V6 nommait `ken/` et `dmr/` ce que V7 appelle `sys/` et `dev/`.
+Seuls le rangement et les noms viennent de là : aucune ligne de code UNIX.
+
+`commun/` contient ce qui est identique ; `xnu/` et `gnu/` ont la même forme et ne contiennent
+que ce qui diffère.
+
+    commun/usr/
+      include/          abi.h, libc.h
+      sys/sys/          noyau : démarrage, mémoire, processus, fichiers, appels
+      sys/dev/          pilotes : terminal, disque ATA, système de fichiers du disque
+      sys/h/            en-têtes du noyau
+      sys/conf/         script de liaison du noyau
+      sys/boot/         chargeur à menu (ajout du projet)
+      src/cmd/          une commande par fichier ; sh/ pour le shell
+      src/libc/csu/     démarrage des programmes (crt0)
+      src/libc/gen/     chaînes, mémoire, environnement, exec
+      src/libc/stdio/   affichage
+      src/libc/sys/     un fichier par appel système
+    xnu/usr/ et gnu/usr/
+      include/          appel.h (et numeros.h côté XNU)
+      sys/sys/          entrée des appels (et mach.c côté XNU)
+      sys/h/            nom.h
+      src/cmd/          les commandes propres à ce côté
+      src/libc/sys/     fork, pipe, retour de signal
 
 | Différence | `gnu/` | `xnu/` |
 |---|---|---|
