@@ -10,11 +10,10 @@ Deux systèmes côte à côte sur un même CD, choisis dans un menu de démarrag
 | 1. Démarrer la console | le noyau choisi, avec `sh` (démarre seul après 10 s) |
 | 2. Mode sans échec | ne monte pas le disque, ne lit pas `/etc/profile` |
 | 3. Console série | la console passe sur le port série (115200 bauds) ; sans port série, elle reste à l'écran |
-| 4. UNIX V6/GNU/XNU | le `sh` d'UNIX V6 sous l'émulateur PDP-11 ; Ctrl-D revient au shell du noyau |
-| 5. UNIX V7/GNU/XNU | de même avec UNIX V7 |
-| 6. Redémarrer | redémarre la machine |
-| 7. Noyau | bascule entre XNU hybride et GNU hybride |
-| 8. Options | clavier AZERTY ou QWERTY, messages de démarrage |
+| 4. GNU/XNU (émulateur PDP-11) | démarre une machine PDP-11/45 émulée avec UNIX V6 : `rkunix`, puis `root` ; Ctrl-E revient au shell du noyau |
+| 5. Redémarrer | redémarre la machine |
+| 6. Noyau | bascule entre XNU hybride et GNU hybride |
+| 7. Options | clavier AZERTY ou QWERTY, messages de démarrage |
 
 L'invite du shell est `XNU# ` ou `GNU# ` selon le noyau (`$ ` en mode sans échec).
 
@@ -58,18 +57,23 @@ que ce qui diffère.
 | traps Mach (`mach`) | non | oui, très réduits |
 | commandes | `--help`, `--version`, options longues | options courtes, `usage:` |
 
-## UNIX V6 et V7
+## GNU/XNU sur PDP-11
 
-`commun/usr/src/cmd/pdp11/` est l'émulateur PDP-11 du projet (mode utilisateur seulement), repris
-de Leo-76/Emulateur-PDP11, porté sur ce noyau, avec un mode V6 ajouté. Il n'émule ni disque ni
-machine : les appels système de V6/V7 sont traduits vers le noyau du projet. Les fichiers
-sont copiés en mémoire dans `/v6` et `/v7` à chaque démarrage (rien n'est conservé).
+`commun/usr/src/cmd/pdp11/` est un émulateur de **machine entière** (processeur 11/45 sans calcul
+flottant, mémoire virtuelle, console, horloge, disque RK05), fourni par l'auteur, découpé un fichier
+par élément et porté sur ce noyau. Il démarre comme une vraie machine : invite `@`, noyau, login, shell.
 
-Les commandes `xecho xcat xwc xuname` (style XNU) et `gecho gcat gwc guname` (style GNU), dans
-`xnu/usr/src/pdp11/` et `gnu/usr/src/pdp11/`, avec leur petite bibliothèque, sont des **programmes
-UNIX** écrits en C ancien et compilés à la construction par le `cc` de V6 et celui de V7.
+**Ce qui vient d'UNIX V6 :** le noyau `rkunix`, le shell, le compilateur `cc`, la bibliothèque C et
+toutes les commandes d'origine du disque. **Ce qui est du projet :** l'émulateur, la bannière,
+`/etc/motd`, et les commandes `xecho xcat xwc xuname` (style XNU) et `gecho gcat gwc guname`
+(style GNU) avec leur petite bibliothèque, écrites en C de 1975 et compilées par le `cc` de V6
+(sources sur le disque dans `/usr/source/`).
 
+`unix/v6-origine.rk.gz` est le disque de départ (squoze.net) ; `python3 unix/preparer.py` en fait
+une copie avec ces ajouts (`unix/v6-gnu-xnu.rk.gz`). Pour la place, `/usr/sys` (sources du noyau V6)
+est retiré de la copie. Le disque est chargé en mémoire : rien n'est conservé quand on quitte.
 
+Dans V6 : `#` efface un caractère, `@` annule la ligne, et `chdir` remplace `cd`.
 
 
 ## Construire, essayer

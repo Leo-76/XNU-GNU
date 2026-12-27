@@ -59,11 +59,12 @@ $(B)/bin/%: $(B)/c/%.o $(LOBJ) $(LDU) | $(B)/bin
 	$(LIER)
 
 # les programmes sont incorpores au noyau, qui les installe dans /bin au demarrage
-build/unix.arc: unix/preparer.py $(wildcard unix/*.gz $(PDP)/*.[ch] $(C)/src/pdp11/libc/*/*.c */usr/src/pdp11/*/*.c */usr/src/pdp11/libc/*/*.c)
-	python3 unix/preparer.py
-$(B)/k/binaires.o: $(BINS) build/unix.arc | $(B)/k
+# le disque V6 prepare (voir unix/preparer.py), incorpore au noyau
+build/rk0: unix/v6-gnu-xnu.rk.gz
+	mkdir -p build && gzip -dc $< > $@
+$(B)/k/binaires.o: $(BINS) build/rk0 | $(B)/k
 	{ echo '.section .rodata'; for p in sh pdp11 $(CMDS); do printf '.balign 16\nd_%s: .incbin "$(B)/bin/%s"\nf_%s:\nn_%s: .asciz "%s"\n' $$p $$p $$p $$p $$p; done; \
-	  printf '.balign 8\n.global binaires\nbinaires:\n'; for p in sh pdp11 $(CMDS); do echo ".quad n_$$p, d_$$p, f_$$p"; done; echo '.quad 0, 0, 0'; printf '.balign 16\n.global unix_arc\nunix_arc: .incbin "build/unix.arc"\n'; } > $(B)/k/binaires.S
+	  printf '.balign 8\n.global binaires\nbinaires:\n'; for p in sh pdp11 $(CMDS); do echo ".quad n_$$p, d_$$p, f_$$p"; done; echo '.quad 0, 0, 0'; printf '.balign 16\n.global disque_v6, disque_v6_fin\ndisque_v6: .incbin "build/rk0"\ndisque_v6_fin:\n'; } > $(B)/k/binaires.S
 	$(CC) -c $(B)/k/binaires.S -o $@
 
 $(B)/noyau64.elf: $(KOBJ) $(B)/k/binaires.o $(LDK)

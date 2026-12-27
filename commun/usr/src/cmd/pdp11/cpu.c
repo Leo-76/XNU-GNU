@@ -1,241 +1,229 @@
-/* Processeur PDP-11/45 en mode utilisateur, écrit de zéro.
-   Un PDP-11 a huit registres de 16 bits (R6 = pile, R7 = compteur de programme),
-   quatre drapeaux (N Z V C) et une mémoire de 64 Ko adressée à l'octet, petit-boutiste.
-   Presque toute instruction désigne ses opérandes par un champ de 6 bits :
-   3 bits de mode d'adressage + 3 bits de registre. */
+/* processeur PDP-11/45 */
 #include "pdp11.h"
 
-u16 r[8];
-int N, Z, V, C;
-u8 mem_i[65536], mem_d[65536];      /* instructions et données */
-int separes;                        /* 1 : deux espaces distincts (magic 0411) */
-u32 brk_haut, pile_bas;             /* zones de données valides */
-jmp_buf faute;
-u16 pc_instruction;
+/* --- processeur --- */
+static u16 fetch(void) { ifetch = 1; u16 v = rdv(R[7], CM()); ifetch = 0; R[7] += 2; return v; }
+static void push(u16 v) { R[6] -= 2; wrv(R[6], v, CM()); }
+static u16 pop(void) { u16 v = rdv(R[6], CM()); R[6] += 2; return v; }
+#define N_ 8
+#define Z_ 4
+#define V_ 2
+#define C_ 1
+static void cc(int n, int z, int v, int c) { if (pswwr) return; psw = (psw & ~15) | (n ? N_ : 0) | (z ? Z_ : 0) | (v ? V_ : 0) | (c ? C_ : 0); }
+#define FN() (psw & N_)
+#define FZ() (psw & Z_)
+#define FV() (psw & V_)
+#define FC() (psw & C_)
 
-/* ---------- mémoire ---------- */
-static void verifie(u16 a)
-{
-    if (a < brk_haut || a >= pile_bas) return;
-    if (a >= (u16)(r[6] - 64)) { pile_bas = a & ~63u; return; }   /* la pile grandit */
-    longjmp(faute, V7_SIGSEGV);
-}
-/* un « lieu » : un registre (REG), une adresse de l'espace I (ESP_I) ou de données */
-#define REG   0x20000u
-#define ESP_I 0x10000u
-static u8 *octet_de(u32 l)
-{
-    if ((l & ESP_I) && separes) return &mem_i[l & 0xFFFF];
-    verifie((u16)l);
-    return &mem_d[l & 0xFFFF];
-}
-static u16 lit(u32 l, int oct)
-{
-    if (l & REG) return oct ? r[l & 7] & 0xFF : r[l & 7];
-    if (oct) return *octet_de(l);
-    if (l & 1) longjmp(faute, V7_SIGBUS);          /* mot à adresse impaire */
-    u8 *p = octet_de(l);
-    return p[0] | p[1] << 8;
-}
-static void ecrit(u32 l, int oct, u16 v)
-{
-    if (l & REG) { r[l & 7] = oct ? (r[l & 7] & 0xFF00) | (v & 0xFF) : v; return; }
-    if (!oct && (l & 1)) longjmp(faute, V7_SIGBUS);
-    u8 *p = octet_de(l);
-    p[0] = (u8)v;
-    if (!oct) p[1] = v >> 8;
-}
-u16 lit_d(u16 a) { return lit(a, 0); }
-void ecrit_d(u16 a, u16 v) { ecrit(a, 0, v); }
-static u16 suivant(void) { u16 v = lit(r[7] | ESP_I, 0); r[7] += 2; return v; }
-
-/* ---------- modes d'adressage ---------- */
-static u32 lieu(int champ, int oct)
-{
-    int mode = champ >> 3, n = champ & 7;
-    int pas = (oct && n < 6) ? 1 : 2;
-    u32 esp = n == 7 ? ESP_I : 0;          /* via R7 : on lit dans les instructions */
-    u16 a;
+static int imm_addr = -1;
+static int ea(int mode, int reg, int byte) {
+    int inc = (byte && reg < 6) ? 1 : 2; u16 a, x;
     switch (mode) {
-    case 0: return REG | n;                                          /* Rn      */
-    case 1: return r[n] | esp;                                       /* (Rn)    */
-    case 2: a = r[n]; r[n] += pas; return a | esp;                   /* (Rn)+   */
-    case 3: a = r[n]; r[n] += 2; return lit(a | esp, 0);             /* @(Rn)+  */
-    case 4: r[n] -= pas; return r[n] | esp;                          /* -(Rn)   */
-    case 5: r[n] -= 2; return lit(r[n] | esp, 0);                    /* @-(Rn)  */
-    case 6: a = suivant(); return (u16)(a + r[n]);                   /* X(Rn)   */
-    default: a = suivant(); return lit((u16)(a + r[n]), 0);          /* @X(Rn)  */
+    case 0: return -(reg + 1);
+    case 1: return R[reg];
+    case 2: a = R[reg]; R[reg] += inc; if (reg == 7) imm_addr = a; return a;
+    case 3: { a = R[reg]; R[reg] += 2; if (reg == 7) { ifetch = 1; u16 t = rdv(a, CM()); ifetch = 0; return t; } return rdv(a, CM()); }
+    case 4: R[reg] -= inc; return R[reg];
+    case 5: R[reg] -= 2; return rdv(R[reg], CM());
+    case 6: x = fetch(); return (u16)(R[reg] + x);
+    default: x = fetch(); a = R[reg] + x; return rdv(a, CM());
     }
 }
-
-static void nz(u16 v, int oct) { N = !!(v & (oct ? 0x80 : 0x8000)); Z = !(v & (oct ? 0xFF : 0xFFFF)); }
-
-/* décalage arithmétique de « bits » bits, de n positions (n < 0 : vers la droite) */
-static u32 decale(u32 v, int n, int bits)
-{
-    u32 masque = bits == 32 ? 0xFFFFFFFFu : 0xFFFFu, signe = 1u << (bits - 1);
-    V = 0; C = 0;
-    for (; n > 0; n--) { C = !!(v & signe); u32 w = (v << 1) & masque; if ((w ^ v) & signe) V = 1; v = w; }
-    for (; n < 0; n++) { C = v & 1; v = (v >> 1) | (v & signe); }
-    N = !!(v & signe); Z = !v;
-    return v;
+static u16 rdo(int a, int byte) {
+    if (a < 0) return byte ? (R[-a - 1] & 0xff) : R[-a - 1];
+    if (a == imm_addr) { imm_addr = -1; ifetch = 1; u16 t = byte ? rdvb(a, CM()) : rdv(a, CM()); ifetch = 0; return t; }
+    return byte ? rdvb(a, CM()) : rdv(a, CM());
+}
+static void wro(int a, int byte, u16 v) {
+    if (a < 0) { int r = -a - 1; if (byte) R[r] = (R[r] & 0xff00) | (v & 0xff); else R[r] = v; return; }
+    if (byte) wrvb(a, v, CM()); else wrv(a, v, CM());
 }
 
-static void operation_double(u16 ins)
-{
-    int op = (ins >> 12) & 7, oct = (ins >> 15) && op != 6;
-    u16 m = oct ? 0xFF : 0xFFFF, s = oct ? 0x80 : 0x8000;
-    u16 a = lit(lieu((ins >> 6) & 077, oct), oct);
-    u32 ld = lieu(ins & 077, oct);
-    u16 b, v;
+void takevec(int vec) {
+    u16 opsw = psw, opc = R[7];
+    u16 npc = rdv(vec, KER), npsw = rdv(vec + 2, KER);
+    setpsw((npsw & 0xcfff) | (((opsw >> 14) & 3) << 12) | 0); /* mode precedent = ancien mode courant */
+    push(opsw); push(opc); R[7] = npc;
+}
+int pending_level(int *vec) {
+    int best = -1, bv = 0;
+    if (rx_pend && (rcsr & 0x40)) { best = 4; bv = 060; }
+    else if (tx_pend && (xcsr & 0x40)) { best = 4; bv = 064; }
+    if (rk_pend && (rk_cs & 0x40) && 5 > best) { best = 5; bv = 0220; }
+    if (kw_pend && (lks & 0x40) && 6 > best) { best = 6; bv = 0100; }
+    *vec = bv; return best;
+}
+
+static void single(int op, int byte, int a) {
+    u32 mask = byte ? 0xff : 0xffff, sign = byte ? 0x80 : 0x8000;
+    u32 d, r;
     switch (op) {
-    case 1:                                                     /* MOV */
-        nz(a, oct); V = 0;
-        if (oct && (ld & REG)) r[ld & 7] = (u16)(int8_t)a; else ecrit(ld, oct, a);
-        return;
-    case 2:                                                     /* CMP : a - b */
-        b = lit(ld, oct); v = (a - b) & m;
-        nz(v, oct); C = a < b; V = ((a ^ b) & s) && !((b ^ v) & s); return;
-    case 3: v = a & lit(ld, oct); nz(v, oct); V = 0; return;    /* BIT */
-    case 4: v = lit(ld, oct) & ~a & m; break;                   /* BIC */
-    case 5: v = lit(ld, oct) | a; break;                        /* BIS */
-    default:
-        b = lit(ld, 0);
-        if (ins >> 15) { v = b - a; C = b < a; V = ((a ^ b) & s) && !((a ^ v) & s); }   /* SUB */
-        else           { v = a + b; C = (u32)a + b > 0xFFFF; V = !((a ^ b) & s) && ((a ^ v) & s); }  /* ADD */
-        nz(v, 0); ecrit(ld, 0, v); return;
-    }
-    nz(v, oct); V = 0; ecrit(ld, oct, v);
-}
-
-static void operation_simple(u16 ins)
-{
-    int op = (ins >> 6) & 077, oct = ins >> 15;
-    u16 m = oct ? 0xFF : 0xFFFF, s = oct ? 0x80 : 0x8000;
-    u32 l = lieu(ins & 077, oct);
-    u16 d = op == 050 ? 0 : lit(l, oct), v = d;
-    int c;
-    switch (op) {
-    case 050: v = 0; C = V = 0; break;                                  /* CLR */
-    case 051: v = ~d & m; C = 1; V = 0; break;                          /* COM */
-    case 052: v = (d + 1) & m; V = v == s; break;                       /* INC */
-    case 053: v = (d - 1) & m; V = d == s; break;                       /* DEC */
-    case 054: v = -d & m; C = v != 0; V = v == s; break;                /* NEG */
-    case 055: v = (d + C) & m; V = C && d == s - 1; C = C && d == m; break;   /* ADC */
-    case 056: v = (d - C) & m; V = d == s; C = C && d == 0; break;      /* SBC */
-    case 057: nz(d, oct); C = V = 0; return;                            /* TST */
-    case 060: c = d & 1; v = (d >> 1) | (C ? s : 0); C = c; V = !!(v & s) ^ C; break;   /* ROR */
-    case 061: c = !!(d & s); v = ((d << 1) | C) & m; C = c; V = !!(v & s) ^ C; break;   /* ROL */
-    case 062: C = d & 1; v = (d >> 1) | (d & s); V = !!(v & s) ^ C; break;              /* ASR */
-    case 063: C = !!(d & s); v = (d << 1) & m; V = !!(v & s) ^ C; break;                /* ASL */
-    default: longjmp(faute, V7_SIGILL);
-    }
-    nz(v, oct);
-    ecrit(l, oct, v);
-}
-
-/* Extension arithmétique : MUL DIV ASH ASHC XOR SOB (opcodes 07xxxx) */
-static void operation_etendue(u16 ins)
-{
-    int op = (ins >> 9) & 7, n = (ins >> 6) & 7;
-    if (op == 7) {                                                      /* SOB */
-        if (--r[n]) r[7] -= 2 * (ins & 077);
-        return;
-    }
-    u32 l = lieu(ins & 077, 0);
-    if (op == 4) { u16 v = lit(l, 0) ^ r[n]; nz(v, 0); V = 0; ecrit(l, 0, v); return; }
-    int16_t src = (int16_t)lit(l, 0);
-    int nb = src & 077; if (nb & 040) nb -= 64;
-    u32 paire = (u32)r[n] << 16 | r[n | 1];
-    if (op == 0) {                                                      /* MUL */
-        int32_t p = (int32_t)(int16_t)r[n] * src;
-        r[n] = p >> 16; r[n | 1] = (u16)p;
-        N = p < 0; Z = !p; V = 0; C = p < -32768 || p > 32767;
-    } else if (op == 1) {                                               /* DIV */
-        int32_t a = (int32_t)paire;
-        if (!src) { V = C = 1; return; }
-        if (a == INT32_MIN && src == -1) { V = 1; C = 0; return; }
-        int32_t q = a / src;
-        if (q > 32767 || q < -32768) { V = 1; C = 0; return; }
-        r[n] = (u16)q; r[n | 1] = (u16)(a % src);
-        N = q < 0; Z = !q; V = C = 0;
-    } else if (op == 2) {                                               /* ASH */
-        r[n] = (u16)decale(r[n], nb, 16);
-    } else if (op == 3) {                                               /* ASHC */
-        u32 v = decale(paire, nb, 32);
-        r[n] = v >> 16; r[n | 1] = (u16)v;
-    } else
-        longjmp(faute, V7_SIGILL);
-}
-
-static int condition(u16 ins)
-{
-    switch (ins & 0xFF00) {
-    case 0000400: return 1;              case 0001000: return !Z;
-    case 0001400: return Z;              case 0002000: return N == V;
-    case 0002400: return N != V;         case 0003000: return !Z && N == V;
-    case 0003400: return Z || N != V;    case 0100000: return !N;
-    case 0100400: return N;              case 0101000: return !C && !Z;
-    case 0101400: return C || Z;         case 0102000: return !V;
-    case 0102400: return V;              case 0103000: return !C;
-    case 0103400: return C;
-    default: return -1;                  /* pas un branchement */
+    case 050: wro(a, byte, 0); cc(0, 1, 0, 0); break;
+    case 051: d = rdo(a, byte); r = ~d & mask; wro(a, byte, r); cc(r & sign, !r, 0, 1); break;
+    case 052: d = rdo(a, byte); r = (d + 1) & mask; wro(a, byte, r); cc(r & sign, !r, r == sign, FC()); break;
+    case 053: d = rdo(a, byte); r = (d - 1) & mask; wro(a, byte, r); cc(r & sign, !r, r == sign - 1, FC()); break;
+    case 054: d = rdo(a, byte); r = (-d) & mask; wro(a, byte, r); cc(r & sign, !r, r == sign, r != 0); break;
+    case 055: d = rdo(a, byte); { u32 c = FC() ? 1 : 0; r = (d + c) & mask; wro(a, byte, r); cc(r & sign, !r, (d == sign - 1) && c, (d == mask) && c); } break;
+    case 056: d = rdo(a, byte); { u32 c = FC() ? 1 : 0; r = (d - c) & mask; wro(a, byte, r); cc(r & sign, !r, (d == sign) && c, (d == 0) && c); } break;
+    case 057: d = rdo(a, byte); cc(d & sign, !d, 0, 0); break;
+    case 060: d = rdo(a, byte); { u32 c = d & 1; r = (d >> 1) | (FC() ? sign : 0); wro(a, byte, r); int n = !!(r & sign); cc(n, !r, n ^ c, c); } break;
+    case 061: d = rdo(a, byte); { u32 c = !!(d & sign); r = ((d << 1) | (FC() ? 1 : 0)) & mask; wro(a, byte, r); int n = !!(r & sign); cc(n, !r, n ^ c, c); } break;
+    case 062: d = rdo(a, byte); { u32 c = d & 1; r = (d >> 1) | (d & sign); wro(a, byte, r); int n = !!(r & sign); cc(n, !r, n ^ c, c); } break;
+    case 063: d = rdo(a, byte); { u32 c = !!(d & sign); r = (d << 1) & mask; wro(a, byte, r); int n = !!(r & sign); cc(n, !r, n ^ c, c); } break;
+    case 067: r = FN() ? 0xffff : 0; wro(a, 0, r); cc(FN(), !FN(), 0, FC()); break;
     }
 }
 
-/* Exécute une instruction */
-void cpu_pas(void)
-{
-    pc_instruction = r[7];
-    u16 ins = suivant();
-    int haut = (ins >> 12) & 7;
-
-    if (haut >= 1 && haut <= 6) { operation_double(ins); return; }
-    if ((ins & 0170000) == 0070000) { operation_etendue(ins); return; }
-    if ((ins & 0170000) == 0170000) {       /* virgule flottante : seuls SETF/SETI/SETD/SETL */
-        if (ins == 0170001 || ins == 0170002 || ins == 0170011 || ins == 0170012) return;
-        longjmp(faute, V7_SIGILL);
+int run_one(void) {
+    pswwr = 0;
+    u16 ir = fetch();
+    int cm = CM();
+    switch (ir >> 12) {
+    case 0: {
+        int hi = ir >> 8;
+        if (hi == 0) {
+            if (ir < 7) {
+                switch (ir) {
+                case 0: if (cm != KER) trap(04, 0); halted = 1; return 0;
+                case 1: waiting = 1; return 0;
+                case 2: case 6: { u16 pc = pop(), nw = pop();
+                    if (cm != KER) nw = (nw & 0x1f) | (psw & 0xe0) | ((nw | psw) & 0xf000); else nw &= 0xf0ff;
+                    R[7] = pc; setpsw(nw); } return 0;
+                case 3: trap(014, 0);
+                case 4: trap(020, 0);
+                case 5: rx_pend = tx_pend = rk_pend = kw_pend = 0; return 0;
+                }
+            }
+            if ((ir >> 3) == 020) { int r = ir & 7; R[7] = R[r]; R[r] = pop(); return 0; }
+            if ((ir >> 3) == 023) { if (cm == KER) psw = (psw & ~0xe0) | ((ir & 7) << 5); return 0; }
+            if ((ir & 0xffe0) == 0240) { int s = ir & 020; int m = ir & 15; if (s) psw |= m; else psw &= ~m; return 0; }
+            if ((ir >> 6) == 1) { int a = ea((ir >> 3) & 7, ir & 7, 0); if (a < 0) trap(010, 0); R[7] = a; return 0; }
+            if ((ir >> 6) == 3) { int a = ea((ir >> 3) & 7, ir & 7, 0); u16 d = rdo(a, 0); u16 r = (d << 8) | (d >> 8); wro(a, 0, r); cc(r & 0x80, !(r & 0xff), 0, 0); return 0; }
+            trap(010, 0);
+        }
+        if (hi >= 1 && hi <= 7) {
+            int off = (s32)(int8_t)(ir & 0xff) * 2, tk = 0;
+            switch (hi) { case 1: tk = 1; break; case 2: tk = !FZ(); break; case 3: tk = !!FZ(); break;
+                case 4: tk = !(!FN() == !FV()) ? 0 : 1; break;
+                case 5: tk = (!FN() != !FV()); break;
+                case 6: tk = !(FZ() || (!FN() != !FV())); break;
+                case 7: tk = (FZ() || (!FN() != !FV())); break; }
+            if (tk) R[7] += off; return 0;
+        }
+        if ((ir >> 9) == 4) {                       /* JSR */
+            int r = (ir >> 6) & 7; int a = ea((ir >> 3) & 7, ir & 7, 0); if (a < 0) trap(010, 0);
+            u16 old = R[r]; push(old); R[r] = R[7]; R[7] = a; return 0;
+        }
+        { int op = (ir >> 6) & 077;
+          if (op == 064) { /* MARK */ R[6] = R[7] + 2 * (ir & 077); R[7] = R[5]; R[5] = pop(); return 0; }
+          if (op == 065) { /* MFPI */
+              int m = (ir >> 3) & 7, r = ir & 7; u16 v;
+              if (m == 0) { if (r == 6) v = (PM() == CM()) ? R[6] : stk[PM()]; else v = R[r]; }
+              else { int a = ea(m, r, 0); ifetch = 1; v = rdv(a, PM()); ifetch = 0; }
+              push(v); cc(v & 0x8000, !v, 0, FC()); return 0; }
+          if (op == 066) { /* MTPI */
+              int m = (ir >> 3) & 7, r = ir & 7; u16 v = pop();
+              if (m == 0) { if (r == 6) { if (PM() == CM()) R[6] = v; else stk[PM()] = v; } else R[r] = v; }
+              else { int a = ea(m, r, 0); ifetch = 1; wrv(a, v, PM()); ifetch = 0; }
+              cc(v & 0x8000, !v, 0, FC()); return 0; }
+          if (op >= 050 && op <= 067) { int a = ea((ir >> 3) & 7, ir & 7, 0); single(op, 0, a); return 0; }
+        }
+        trap(010, 0);
     }
-    int b = condition(ins);
-    if (b >= 0) { if (b) r[7] += 2 * (int8_t)(ins & 0xFF); return; }
-    if ((ins & 0177400) == 0104400) { appel_systeme(ins & 077); return; }   /* TRAP */
-    if ((ins & 0177400) == 0104000) longjmp(faute, V7_SIGEMT);
-    if ((ins & 0177000) == 0004000) {                                   /* JSR */
-        u32 l = lieu(ins & 077, 0); int n = (ins >> 6) & 7;
-        if (l & REG) longjmp(faute, V7_SIGILL);
-        r[6] -= 2; ecrit(r[6], 0, r[n]); r[n] = r[7]; r[7] = (u16)l; return;
+    case 7: {
+        int r = (ir >> 6) & 7, op = (ir >> 9) & 7;
+        if (op == 7) { if (--R[r]) R[7] -= 2 * (ir & 077); return 0; }          /* SOB */
+        if (op > 4) trap(010, 0);
+        int a = ea((ir >> 3) & 7, ir & 7, 0);
+        u16 s;
+        switch (op) {
+        case 0: { s = rdo(a, 0); s32 p = (s32)(s16)R[r] * (s32)(s16)s; if (r & 1) R[r] = p; else { R[r] = p >> 16; R[r + 1] = p; }
+                  cc(p < 0, !p, 0, p < -32768 || p > 32767); } break;
+        case 1: { s = rdo(a, 0); if (s == 0) { cc(0, 0, 1, 1); break; }
+                  s32 dv = (s32)(((u32)R[r] << 16) | R[r | 1]); s32 q = dv / (s32)(s16)s, rem = dv % (s32)(s16)s;
+                  if (q > 32767 || q < -32768) { cc(0, 0, 1, 0); break; }
+                  R[r] = q; R[r | 1] = rem; cc(q < 0, !q, 0, 0); } break;
+        case 2: { int cnt = rdo(a, 0) & 077; if (cnt & 040) cnt -= 64; s32 v = (s16)R[r]; int c = 0, vv = 0;
+                  if (cnt > 0) { for (int i = 0; i < cnt; i++) { c = !!(v & 0x8000 ? 1 : (v & 0x8000)); u16 o = v; c = o >> 15; v = (u16)(v << 1); if (((u16)v ^ o) & 0x8000) vv = 1; } }
+                  else if (cnt < 0) { for (int i = 0; i < -cnt; i++) { c = v & 1; v >>= 1; } }
+                  R[r] = v; cc(v & 0x8000, !(u16)v, vv, c); } break;
+        case 3: { int cnt = rdo(a, 0) & 077; if (cnt & 040) cnt -= 64; u32 uv = ((u32)R[r] << 16) | R[r | 1]; s32 v = (s32)uv; int c = 0, vv = 0;
+                  if (cnt > 0) { for (int i = 0; i < cnt; i++) { u32 o = v; c = o >> 31; v = (s32)(o << 1); if (((u32)v ^ o) & 0x80000000u) vv = 1; } }
+                  else if (cnt < 0) { for (int i = 0; i < -cnt; i++) { c = v & 1; v >>= 1; } }
+                  R[r] = (u32)v >> 16; R[r | 1] = v; cc(v < 0, !v, vv, c); } break;
+        case 4: { u16 d = rdo(a, 0) ^ R[r]; wro(a, 0, d); cc(d & 0x8000, !d, 0, FC()); } break;
+        }
+        return 0;
     }
-    if ((ins & 0177700) == 0000100) {                                   /* JMP */
-        u32 l = lieu(ins & 077, 0);
-        if (l & REG) longjmp(faute, V7_SIGILL);
-        r[7] = (u16)l; return;
+    case 010: {
+        int hi = (ir >> 8) & 0xf;           /* ir>>8 vaut 0x80..0x8f */
+        if (hi <= 7) {
+            int off = (s32)(int8_t)(ir & 0xff) * 2, tk = 0;
+            switch (hi) { case 0: tk = !FN(); break; case 1: tk = !!FN(); break;
+                case 2: tk = !(FC() || FZ()); break; case 3: tk = (FC() || FZ()); break;
+                case 4: tk = !FV(); break; case 5: tk = !!FV(); break; case 6: tk = !FC(); break; case 7: tk = !!FC(); break; }
+            if (tk) R[7] += off; return 0;
+        }
+        if (hi == 8) trap(030, 0);
+        if (hi == 9) trap(034, 0);
+        { int op = (ir >> 6) & 077;
+          if (op == 064) { int a = ea((ir >> 3) & 7, ir & 7, 1); u16 v = rdo(a, 1); if (cm == KER) psw = (psw & 0xff00) | (v & 0xef); else psw = (psw & 0xfff0) | (v & 15); return 0; } /* MTPS */
+          if (op == 067) { int a = ea((ir >> 3) & 7, ir & 7, 1); u16 v = psw & 0xff; if (a < 0) { R[-a - 1] = (s16)(int8_t)v; } else wro(a, 1, v); cc(v & 0x80, !v, 0, FC()); return 0; } /* MFPS */
+          if (op == 065) { int m = (ir >> 3) & 7, r = ir & 7; u16 v; if (m == 0) { if (r == 6) v = (PM() == CM()) ? R[6] : stk[PM()]; else v = R[r]; } else { int a = ea(m, r, 0); v = rdv(a, PM()); } push(v); cc(v & 0x8000, !v, 0, FC()); return 0; } /* MFPD */
+          if (op == 066) { int m = (ir >> 3) & 7, r = ir & 7; u16 v = pop(); if (m == 0) { if (r == 6) { if (PM() == CM()) R[6] = v; else stk[PM()] = v; } else R[r] = v; } else { int a = ea(m, r, 0); wrv(a, v, PM()); } cc(v & 0x8000, !v, 0, FC()); return 0; } /* MTPD */
+          if (op >= 050 && op <= 063 || op == 067) { int a = ea((ir >> 3) & 7, ir & 7, 1); single(op, 1, a); return 0; }
+        }
+        trap(010, 0);
     }
-    if ((ins & 0177770) == 0000200) {                                   /* RTS */
-        int n = ins & 7;
-        r[7] = r[n]; r[n] = lit(r[6], 0); r[6] += 2; return;
+    case 017: {                                         /* FP11 : seulement le registre d'etat */
+        static u16 fps; static u16 acc[6][4];
+        if ((ir & 0177400) == 0172400 || (ir & 0177400) == 0174000) {                         /* LDF / STF */
+            int n = (fps & 0200) ? 4 : 2, m = (ir >> 3) & 7, r = ir & 7, ac = (ir >> 6) & 3; int a;
+            if (m == 0) { if (r > 5) trap(010, 0); if ((ir & 0177400) == 0172400) memcpy(acc[ac], acc[r], 8); else memcpy(acc[r], acc[ac], 8); return 0; }
+            if (m == 2 && r != 7) { a = R[r]; R[r] += n * 2; }
+            else if (m == 4) { R[r] -= n * 2; a = R[r]; }
+            else a = ea(m, r, 0);
+            if ((ir & 0177400) == 0172400) { for (int i = 0; i < 4; i++) acc[ac][i] = (i < n) ? rdv(a + i * 2, CM()) : 0; }
+            else { for (int i = 0; i < n; i++) wrv(a + i * 2, acc[ac][i], CM()); }
+            return 0;
+        }
+        if (ir == 0170000) { psw = (psw & ~15) | ((fps >> 0) & 15); return 0; }               /* CFCC */
+        if (ir == 0170001) { fps &= ~0200; return 0; }                                        /* SETF */
+        if (ir == 0170002) { fps &= ~0100; return 0; }                                        /* SETI */
+        if (ir == 0170011) { fps |= 0200; return 0; }                                         /* SETD */
+        if (ir == 0170012) { fps |= 0100; return 0; }                                         /* SETL */
+        int op = (ir >> 6) & 077;
+        if (op == 1) { int a = ea((ir >> 3) & 7, ir & 7, 0); fps = rdo(a, 0); return 0; }     /* LDFPS */
+        if (op == 2) { int a = ea((ir >> 3) & 7, ir & 7, 0); wro(a, 0, fps); return 0; }      /* STFPS */
+        if (op == 3) { int a = ea((ir >> 3) & 7, ir & 7, 0); wro(a, 0, 0); return 0; }       /* STST (approx.) */
+        trap(010, 0);
     }
-    if (ins >= 0000240 && ins <= 0000277) {                /* CLC, SEZ... */
-        int v = !!(ins & 020);
-        if (ins & 010) N = v;
-        if (ins & 004) Z = v;
-        if (ins & 002) V = v;
-        if (ins & 001) C = v;
-        return;
+    default: {
+        int op = ir >> 12; int byte = op >> 3; int issub = (op == 016); op &= 7; if (issub) byte = 0;
+        int sm = (ir >> 9) & 7, sr = (ir >> 6) & 7, dm = (ir >> 3) & 7, dr = ir & 7;
+        u32 mask = byte ? 0xff : 0xffff, sign = byte ? 0x80 : 0x8000;
+        int sa = ea(sm, sr, byte); u32 s = rdo(sa, byte);
+        if (op == 6) {                                  /* ADD (word) ou SUB (word, bit15) */
+            int da = ea(dm, dr, 0); u32 d = rdo(da, 0), r;
+            if (!issub) { r = d + s; wro(da, 0, r); cc(r & 0x8000, !(r & 0xffff), ((s ^ r) & (d ^ r)) & 0x8000, r > 0xffff); }
+            else { r = d - s; wro(da, 0, r); cc(r & 0x8000, !(r & 0xffff), ((s ^ d) & (r ^ d)) & 0x8000, s > d); }
+            return 0;
+        }
+        if (op == 1) {                                  /* MOV */
+            int da = ea(dm, dr, byte);
+            if (byte && da < 0) { R[-da - 1] = (s16)(int8_t)s; } else wro(da, byte, s);
+            cc(s & sign, !(s & mask), 0, FC()); return 0;
+        }
+        int da = ea(dm, dr, byte); u32 d = rdo(da, byte), r;
+        switch (op) {
+        case 2: r = s - d; cc(r & sign, !(r & mask), ((s ^ d) & (s ^ r)) & sign, (s & mask) < (d & mask)); break;
+        case 3: r = s & d; cc(r & sign, !(r & mask), 0, FC()); break;
+        case 4: r = d & ~s; wro(da, byte, r); cc(r & sign, !(r & mask), 0, FC()); break;
+        case 5: r = d | s; wro(da, byte, r); cc(r & sign, !(r & mask), 0, FC()); break;
+        }
+        return 0;
     }
-    if (ins == 2 || ins == 6) {                                         /* RTI, RTT */
-        r[7] = lit(r[6], 0); r[6] += 2;
-        u16 p = lit(r[6], 0); r[6] += 2;
-        N = !!(p & 8); Z = !!(p & 4); V = !!(p & 2); C = p & 1; return;
     }
-    if ((ins & 0177700) == 0000300) {                                   /* SWAB */
-        u32 l = lieu(ins & 077, 0); u16 v = lit(l, 0);
-        v = v << 8 | v >> 8; nz(v & 0xFF, 1); V = C = 0; ecrit(l, 0, v); return;
-    }
-    if ((ins & 0177700) == 0006700) {                                   /* SXT */
-        u32 l = lieu(ins & 077, 0); Z = !N; V = 0; ecrit(l, 0, N ? 0xFFFF : 0); return;
-    }
-    int op = (ins >> 6) & 0777;
-    if (op >= 050 && op <= 063) { operation_simple(ins); return; }
-    if (op >= 01050 && op <= 01063) { operation_simple(ins); return; }
-    longjmp(faute, ins == 3 ? V7_SIGTRAP : ins == 4 ? V7_SIGIOT : V7_SIGILL);
+    return 0;
 }
+

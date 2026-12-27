@@ -14,7 +14,7 @@ enum { RIEN, HAUT = 256, BAS, ENTREE, ESPACE, ECHAP };
 int touche(void); int seconde(void);
 /* menu.c : ce que l'utilisateur a choisi */
 enum { NOYAU_XNU, NOYAU_GNU };
-struct choix { int noyau, sans_echec, serie, qwerty, silence, unix_v; };
+struct choix { int noyau, sans_echec, serie, qwerty, silence, emulateur; };
 void menu(struct choix *c);
 /* lancer.c */
 void lancer(const struct choix *c, const u32 *mbi) __attribute__((noreturn));

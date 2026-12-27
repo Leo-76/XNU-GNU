@@ -1,6 +1,6 @@
 /* le menu. Codes CP437 : \x82 e aigu, \x8a e grave, \x90 E aigu */
 #include "chargeur.h"
-#define N 8
+#define N 7
 static const char *const noyaux[2] = { "XNU hybride", "GNU hybride" };
 
 static void ligne(int y, int choisi, const char *s)
@@ -10,24 +10,23 @@ static void ligne(int y, int choisi, const char *s)
 }
 static void dessine(const struct choix *c, int sel, int reste, int pause)
 {
-    static const char *const haut[6] = { "1. D\x82marrer la console", "2. Mode sans \x82" "chec (sans disque ni profil)",
-                                         "3. Console s\x82rie", "4. UNIX V6/GNU/XNU (\x82mulateur PDP-11)",
-                                         "5. UNIX V7/GNU/XNU (\x82mulateur PDP-11)", "6. Red\x82marrer" };
-    efface(); cadre(13, 2, 55, 19); trait(14, 4, 53);
+    static const char *const haut[5] = { "1. D\x82marrer la console", "2. Mode sans \x82" "chec (sans disque ni profil)",
+                                         "3. Console s\x82rie", "4. GNU/XNU (\x82mulateur PDP-11)", "5. Red\x82marrer" };
+    efface(); cadre(13, 2, 55, 18); trait(14, 4, 53);
     texte(16, 3, "Chargeur de d\x82marrage XNU / GNU hybride : console", 0x07);
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 5; i++) {
         ligne(6 + i, sel == i, haut[i]);
-        if (sel == i && i < 5) texte(57, 6 + i, "[Entr\x82" "e]", 0x70);
+        if (sel == i && i < 4) texte(57, 6 + i, "[Entr\x82" "e]", 0x70);
     }
-    texte(16, 13, "Noyau : ", 0x07);
-    if (sel == 6) barre(24, 13, 30, 0x70);
-    texte(24, 13, "7. ", sel == 6 ? 0x70 : 0x07); texte(27, 13, noyaux[c->noyau], sel == 6 ? 0x70 : 0x07);
-    texte(39, 13, c->noyau ? "(2 sur 2)" : "(1 sur 2)", sel == 6 ? 0x70 : 0x07);
-    texte(16, 14, "Options : ", 0x07);
-    if (sel == 7) barre(26, 14, 28, 0x70);
-    texte(26, 14, "8. Options de d\x82marrage", sel == 7 ? 0x70 : 0x07);
-    texte(16, 16, "Fl\x8a" "ches ou chiffre pour choisir,", 0x07);
-    texte(16, 17, "[Entr\x82" "e] pour d\x82marrer.", 0x07);
+    texte(16, 12, "Noyau : ", 0x07);
+    if (sel == 5) barre(24, 12, 30, 0x70);
+    texte(24, 12, "6. ", sel == 5 ? 0x70 : 0x07); texte(27, 12, noyaux[c->noyau], sel == 5 ? 0x70 : 0x07);
+    texte(39, 12, c->noyau ? "(2 sur 2)" : "(1 sur 2)", sel == 5 ? 0x70 : 0x07);
+    texte(16, 13, "Options : ", 0x07);
+    if (sel == 6) barre(26, 13, 28, 0x70);
+    texte(26, 13, "7. Options de d\x82marrage", sel == 6 ? 0x70 : 0x07);
+    texte(16, 15, "Fl\x8a" "ches ou chiffre pour choisir,", 0x07);
+    texte(16, 16, "[Entr\x82" "e] pour d\x82marrer.", 0x07);
     if (pause) texte(3, 22, "En pause. [Espace] pour continuer le compte, [Entr\x82" "e] pour d\x82marrer.", 0x07);
     else {
         char t[] = "D\x82marrage dans 00 s. [Espace] pour mettre en pause.";
@@ -77,11 +76,11 @@ void menu(struct choix *c)
         else pause = 1;
         if (t == HAUT) sel = (sel + N - 1) % N;
         if (t == BAS) sel = (sel + 1) % N;
-        if (t >= '1' && t < '1' + N) sel = t - '1', valide = sel >= 6;   /* 7 et 8 agissent tout de suite */
+        if (t >= '1' && t < '1' + N) sel = t - '1', valide = sel >= 5;   /* 6 et 7 agissent tout de suite */
         if (valide) {
-            if (sel == 5) redemarrer();
-            if (sel == 6) c->noyau = !c->noyau;
-            else if (sel == 7) options(c);
+            if (sel == 4) redemarrer();
+            if (sel == 5) c->noyau = !c->noyau;
+            else if (sel == 6) options(c);
             else break;
             sel = 0;                        /* apres un choix, [Entree] demarre */
         }
@@ -89,5 +88,5 @@ void menu(struct choix *c)
     }
     c->sans_echec = sel == 1;
     c->serie = sel == 2;
-    c->unix_v = sel == 3 ? 6 : sel == 4 ? 7 : 0;
+    c->emulateur = sel == 3;
 }

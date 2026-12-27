@@ -1,45 +1,53 @@
+/* Emulateur PDP-11/45 capable de demarrer UNIX V6 sur un disque RK05.
+   Code de l'utilisateur (PDP11-V6/pdp11.c), decoupe un fichier par element et porte sur ce noyau. */
 #ifndef PDP11_H
 #define PDP11_H
 #include <setjmp.h>
 #include <stdint.h>
-typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32;
+#ifdef SUR_HOTE
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+#else
+#include "libc.h"
+#endif
 
-enum { V7_SIGINT = 2, V7_SIGQUIT = 3, V7_SIGILL = 4, V7_SIGTRAP = 5, V7_SIGIOT = 6, V7_SIGEMT = 7,
-       V7_SIGBUS = 10, V7_SIGSEGV = 11 };
+typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int16_t s16; typedef int32_t s32;
+#define KER 0
+#define SUP 1
+#define USR 3
+#define IOBASE 0x3E000u           /* 0760000 : debut de la page d'E/S */
+#define RK_MAX (4872 * 512)       /* un disque RK05 entier, zone d'echange comprise */
+#define CM() (psw >> 14)
+#define PM() ((psw >> 12) & 3)
 
-extern u16 r[8], pc_instruction;
-extern int v6;                              /* 1 : appels et formats d'UNIX V6 */
-extern int N, Z, V, C, separes;
-extern u8 mem_i[65536], mem_d[65536];
-extern u32 brk_haut, pile_bas;
-extern jmp_buf faute;
-
-void cpu_pas(void);
-u16 lit_d(u16 a);
-void ecrit_d(u16 a, u16 v);
-void appel_systeme(int num);
-/* chemins.c */
-void racine_est(const char *r);
-void normalise(const char *p, char *d);
-const char *chemin_hote(u16 a);                /* chemin du programme PDP-11 -> chemin reel */
-void chemin_reel(const char *v, char *d, int max);
-void change_dossier(const char *v);
-int est_racine(const char *reel);
-u16 numero_inode(unsigned long ino);          /* en V6, la racine porte le numero 1 */
-/* dossier.c */
-int ouvre_dossier(const char *p);
-/* charge.c */
-int charge(const char *chemin, int argc, char **argv, int envc, char **env);
-/* signaux.c */
-extern u16 gestionnaire[17];
-extern volatile int en_attente;
-void installe(int s, u16 g);
-void empile_signal(int s);
-int numero_hote(int s);
-void signaux_recus(void);
-/* v6.c */
-void appel_v6(int num, const u16 *a);
-/* appels.c */
-void long_pdp(u16 a, u32 v);
-extern u8 est_dossier[64];
+/* etat.c */
+extern u16 R[8], stk[4], psw, sr0, sr2, sr3, sv[8];
+extern u8 mem[IOBASE], rk05[RK_MAX];
+extern u16 par[4][8], pdr[4][8], pard[4][8], pdrd[4][8];
+extern int ifetch, halted, waiting, pswwr;
+extern jmp_buf jb;
+extern u16 rcsr, rbuf, xcsr, lks, rk_cs, rk_wc, rk_ba, rk_da, rk_er, rk_ds;
+extern int rx_pend, tx_pend, kw_pend, rk_pend, rk_wait;
+void setpsw(u16 v);
+void trap(int vec, int restore) __attribute__((noreturn));
+void buserr(void) __attribute__((noreturn));
+/* mmu.c */
+extern u32 lastva;
+u32 xlate(u16 va, int mode, int wr);
+u16 rdv(u16 va, int mode); void wrv(u16 va, u16 v, int mode);
+u8 rdvb(u16 va, int mode); void wrvb(u16 va, u8 v, int mode);
+/* es.c, disque.c */
+u16 io_read(u32 pa); void io_write(u32 pa, u16 v, int byte);
+void disk_go(void);
+/* cpu.c */
+int run_one(void); void takevec(int vec); int pending_level(int *vec);
+/* console.c : ce qui depend du systeme porteur */
+void console_brute(int oui); void quitter(void) __attribute__((noreturn)); void lit_clavier(void);
+long long nanosecondes(void); void attendre_un_peu(void);
 #endif

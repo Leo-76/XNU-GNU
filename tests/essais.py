@@ -135,7 +135,7 @@ def session_cote(cote, m):
 
 def demarre(m, cote, touches_menu=()):
     au_menu(m)
-    if cote == "gnu": m.touches("7")
+    if cote == "gnu": m.touches("6")
     n = len(m.serie)
     m.touches(*touches_menu, "ret")
     return n
@@ -152,17 +152,16 @@ with tempfile.TemporaryDirectory() as dd:
             au_menu(m)
             if cote == "xnu":
                 e = m.ecran(); m.capture("menu")
-                verifie("menu : titre et huit choix", all(x in e for x in ("Chargeur de démarrage XNU / GNU", "1. Démarrer la console", "[Entrée]",
-                        "2. Mode sans échec", "3. Console série", "4. UNIX V6/GNU/XNU (émulateur PDP-11)",
-                        "5. UNIX V7/GNU/XNU (émulateur PDP-11)", "6. Redémarrer", "7. XNU hybride", "8. Options de démarrage")))
+                verifie("menu : titre et sept choix", all(x in e for x in ("Chargeur de démarrage XNU / GNU", "1. Démarrer la console", "[Entrée]",
+                        "2. Mode sans échec", "3. Console série", "4. GNU/XNU (émulateur PDP-11)", "5. Redémarrer", "6. XNU hybride", "7. Options de démarrage")))
                 m.touches("spc"); m.pause(12)
                 verifie("menu : Espace met en pause (12 s sans demarrer)", "En pause" in m.ecran())
                 m.touches("down", "down", "up")
                 verifie("menu : les fleches deplacent", "2. Mode sans" in m.texte() and b"\x1b[7m2. Mode" in m.serie)
                 m.touches("up")
             else:
-                m.touches("7"); e = m.ecran()
-                verifie("menu : 7 passe au noyau GNU, retour sur l'entree 1", "7. GNU hybride (2 sur 2)" in e and re.search(r"1\. Démarrer la console +\[Entrée\]", e) is not None)
+                m.touches("6"); e = m.ecran()
+                verifie("menu : 6 passe au noyau GNU, retour sur l'entree 1", "6. GNU hybride (2 sur 2)" in e and re.search(r"1\. Démarrer la console +\[Entrée\]", e) is not None)
             n = len(m.serie); m.touches("ret")
             verifie(f"{cote.upper()} : entree 1, console", m.attend(f"{cote.upper()}# ", n))
             m.capture("console-" + cote)
@@ -199,49 +198,61 @@ with tempfile.TemporaryDirectory() as dd:
         finally:
             m.fin()
 
-    # 4 et 5. UNIX V6 et V7 sous l'emulateur, sur chaque noyau
+    # 4. GNU/XNU : la machine PDP-11 et son UNIX V6, sur chaque noyau
     for cote in ("xnu", "gnu"):
-        for v, touche in (("6", "4"), ("7", "5")):
-            qui = f"V{v} sur {cote.upper()}"
-            m = Machine()
-            try:
-                n = demarre(m, cote, (touche,))
-                verifie(f"{qui} : entree {touche}, shell d'epoque", m.attend(f"UNIX V{v} sous l'emulateur", n) and m.attend("# ", m.serie.find(b"Ctrl-D revient") if b"Ctrl-D revient" in m.serie else n))
-                m.pause(2)
-                cd = "chdir" if v == "6" else "cd"
-                s = m.commande("ls /bin")
-                verifie(f"{qui} : ls de V{v}", "cat" in s and "sh" in s)
-                s = m.commande("cat /etc/passwd")
-                verifie(f"{qui} : cat /etc/passwd", "root:" in s)
-                m.commande(f"{cd} /tmp")
-                verifie(f"{qui} : pwd", "/tmp" in m.commande("pwd"))
-                m.commande("xecho un deux trois > f")
-                verifie(f"{qui} : tube et redirection", "un deux trois" in m.commande("cat f | cat"))
-                s = m.commande("xcat -n f") + m.commande("xwc f") + m.commande("xuname -a")
-                verifie(f"{qui} : commandes style XNU", "1\tun deux" in s and re.search(r"1 +3 +14 f", s) is not None and "style XNU" in s)
-                verifie(f"{qui} : usage a la BSD", "usage: xcat" in m.commande("xcat -z f"))
-                s = m.commande("gcat --number f") + m.commande("gwc f") + m.commande("guname --all") + m.commande("gecho --version")
-                verifie(f"{qui} : commandes style GNU", "1\tun deux" in s and "1 3 14 f" in s and "style GNU" in s and "pas un outil GNU" in s)
-                n = m.envoie("\x04")
-                verifie(f"{qui} : Ctrl-D revient au noyau", m.attend("Retour au shell du noyau", n) and m.attend(f"{cote.upper()}# ", n))
-            finally:
-                m.fin()
+        qui = f"PDP-11 sur {cote.upper()}"
+        m = Machine()
+
+        def v6(ligne, motif="# ", delai=180):
+            """frappe lente : V6 jette la frappe d'avance"""
+            m.pause(0.4); n = len(m.serie)
+            for c in ligne + "\r":
+                m.envoie(c); m.pause(0.03)
+            ok = m.attend(motif, n, delai)
+            return m.texte(n) if ok else "PAS DE REPONSE " + m.texte(n)
+
+        try:
+            n = demarre(m, cote, ("4",))
+            verifie(f"{qui} : entree 4, banniere GNU/XNU et invite @", m.attend("GNU/XNU sur PDP-11", n) and m.attend("\n@", n))
+            verifie(f"{qui} : le noyau V6 demarre", "login:" in v6("rkunix", "login:"))
+            s = v6("root")
+            verifie(f"{qui} : login root et /etc/motd", "GNU/XNU sur UNIX V6" in s)
+            verifie(f"{qui} : ls de V6", "rkunix" in v6("ls /"))
+            s = v6("xecho un deux trois > /tmp/f") + v6("xcat -n /tmp/f") + v6("xwc /tmp/f") + v6("xuname -a")
+            verifie(f"{qui} : commandes style XNU", "1\tun deux" in s.replace("     1  ", "     1\t") or "1\tun deux" in s)
+            verifie(f"{qui} : wc et uname XNU", re.search(r"1 +3 +14 /tmp/f", s) is not None and "style XNU" in s)
+            verifie(f"{qui} : usage a la BSD", "usage: xcat" in v6("xcat -z /tmp/f"))
+            s = v6("gwc /tmp/f") + v6("guname --all") + v6("gecho --version") + v6("gcat --number /tmp/f")
+            verifie(f"{qui} : commandes style GNU", "1 3 14" in s and "style GNU" in s and "pas un outil GNU" in s and "un deux trois" in s)
+            v6("chdir /usr/source/xnu")
+            v6("cc xecho.c egal.c longu.c ecrire.c nombre.c usage.c")
+            s = v6("a.out refait")
+            verifie(f"{qui} : le cc de V6 recompile xecho", re.search(r"\nrefait *\n", s) is not None and "Can't find" not in m.texte(n))
+            if cote == "xnu":
+                e = m.ecran(); m.capture("pdp11")
+                verifie(f"{qui} : visible a l'ecran VGA", "refait" in e)
+                n = len(m.serie); m.tape("date\n")
+                verifie(f"{qui} : clavier PS/2 dans V6 (date)", re.search(r"[A-Z][a-z][a-z] [A-Z][a-z][a-z] ", m.texte(n) if m.attend("# ", n, 60) else "") is not None)
+            n = m.envoie("\x05")
+            verifie(f"{qui} : Ctrl-E revient au noyau", m.attend("Retour au shell du noyau", n) and m.attend(f"{cote.upper()}# ", n))
+        finally:
+            m.fin()
 
     # 6. redemarrer ; compte a rebours ; 6. options
     m = Machine()
     try:
-        au_menu(m); n = len(m.serie); m.touches("6")
-        verifie("6 seul choisit sans valider", "Démarrage XNU" not in m.texte(n) and "En pause" in m.texte(n))
+        au_menu(m); n = len(m.serie); m.touches("5")
+        verifie("5 seul choisit sans valider", "Démarrage XNU" not in m.texte(n) and "En pause" in m.texte(n))
         n = len(m.serie); m.touches("ret")
-        verifie("entree 6 : redemarre et revient au menu", m.attend("Démarrage dans 10 s", n))
+        verifie("entree 5 : redemarre et revient au menu", m.attend("Démarrage dans 10 s", n))
         verifie("sans touche : demarre tout seul la console XNU", m.attend("XNU# ", n, 30))
     finally:
         m.fin()
     with open(disque, "r+b") as f: f.truncate(16 << 20)
     m = Machine(disque)
     try:
-        au_menu(m); m.touches("8")
-        verifie("entree 8 : options", "1. Clavier : AZERTY" in m.ecran())
+        au_menu(m); m.touches("7")
+        verifie("entree 7 : options", "1. Clavier : AZERTY" in m.ecran())
         m.touches("1", "2")
         e = m.ecran(); m.capture("options")
         verifie("options : QWERTY, messages coupes", "Clavier : QWERTY" in e and "noyau : non" in e)
