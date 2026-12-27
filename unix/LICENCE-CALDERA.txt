@@ -1,8 +1,0 @@
-UNIX V6 (disque de l'emulateur PDP-11 sur le CD ; unix/v6-origine.rk.gz et v6-gnu-xnu.rk.gz) :
-Copyright (C) Caldera International Inc. 2001-2002, "Caldera Ancient UNIX License" (type BSD),
-texte joint : Caldera-license.pdf (https://www.tuhs.org/Archive/Caldera-license.pdf).
-
-This product includes software developed or owned by Caldera International, Inc.
-
-LICENCE-UNIX.txt est l'ancienne licence SCO (usage non commercial), jointe aussi avec ces fichiers.
-Depot PRIVE : ne pas diffuser sans relire ces licences.
