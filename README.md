@@ -87,4 +87,4 @@ Dans V6 : `#` efface un caractère, `@` annule la ligne, et `chdir` remplace `cd
 
 Le noyau vient de [osx-noyaux](https://github.com/Leo-76/osx-noyaux) /
 [POSIX-NOYAU-V1](https://github.com/Leo-76/POSIX-NOYAU-V1) (MIT, même auteur).
-Le chargeur, la bibliothèque, le shell et les commandes sont neufs. Licence MIT.
+Le chargeur, la bibliothèque, le shell. Licence MIT.
