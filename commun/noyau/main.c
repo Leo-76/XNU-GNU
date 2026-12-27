@@ -140,7 +140,7 @@ static void installe(void)
     fs_cree("/etc/passwd", S_IFREG | 0644, 0, &ip); inode_ecrit(ip, passwd, 0, sizeof passwd - 1);
     fs_cree("/etc/group", S_IFREG | 0644, 0, &ip); inode_ecrit(ip, group, 0, sizeof group - 1);
     static const char motd[] = "Bienvenue sur " SYSTEME ". Tapez : aide\n";
-    static const char profil[] = "PS1='" VERSION_COTE ":$PWD# '\n";
+    static const char profil[] = "PS1='" INVITE ":$PWD# '\n";
     fs_cree("/etc/motd", S_IFREG | 0644, 0, &ip); inode_ecrit(ip, motd, 0, sizeof motd - 1);
     fs_cree("/etc/profile", S_IFREG | 0644, 0, &ip); inode_ecrit(ip, profil, 0, sizeof profil - 1);
 }
