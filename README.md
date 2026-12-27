@@ -1,4 +1,4 @@
-# XNU-GNU-Menu
+# XNU-GNU
 
 Deux petits systèmes côte à côte sur un même CD, choisis dans un menu de démarrage,
 avec les sources rangées un fichier par chose, comme dans UNIX V6 / V7.
