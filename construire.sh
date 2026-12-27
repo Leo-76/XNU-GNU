@@ -5,7 +5,8 @@ set -eu
 cd "$(dirname "$0")"
 for n in xnu gnu; do make -s COTE=$n ${CROSS+CROSS=$CROSS}; done
 make -s chargeur ${CROSS+CROSS=$CROSS}
-rm -rf build/cd && mkdir -p build/cd/boot/grub
+rm -rf build/cd && mkdir -p build/cd/boot/grub build/cd/licences
+cp LICENSE unix/LICENCE-CALDERA.txt unix/Caldera-license.pdf unix/LICENCE-UNIX.txt build/cd/licences/
 cp build/chargeur.elf build/cd/boot/chargeur
 cp build/xnu/noyau.elf build/cd/boot/xnu
 cp build/gnu/noyau.elf build/cd/boot/gnu

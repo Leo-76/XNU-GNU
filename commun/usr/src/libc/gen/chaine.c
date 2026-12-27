@@ -8,3 +8,13 @@ char *strstr(const char *s, const char *m) { size_t n = strlen(m); if (!n) retur
 void *memcpy(void *d, const void *s, size_t n) { char *a = d; const char *b = s; while (n--) *a++ = *b++; return d; }
 void *memset(void *d, int c, size_t n) { char *a = d; while (n--) *a++ = (char)c; return d; }
 int atoi(const char *s) { int v = 0, neg = *s == '-'; if (neg) s++; while (*s >= '0' && *s <= '9') v = v * 10 + *s++ - '0'; return neg ? -v : v; }
+char *strcpy(char *d, const char *s) { char *a = d; while ((*a++ = *s++)) { } return d; }
+char *strcat(char *d, const char *s) { strcpy(d + strlen(d), s); return d; }
+char *strsep(char **p, const char *sep)
+{
+    char *d = *p, *f;
+    if (!d) return NULL;
+    for (f = d; *f && !strchr(sep, *f); f++) { }
+    if (*f) *f++ = 0, *p = f; else *p = NULL;
+    return d;
+}

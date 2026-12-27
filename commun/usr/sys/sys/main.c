@@ -114,6 +114,24 @@ void trap(struct cadre *c)
     }
 }
 
+/* les racines V6 et V7 : une suite de (taille, mode, longueur du nom, nom, contenu), alignes sur 4 */
+extern const u8 unix_arc[];
+static void installe_unix(void)
+{
+    for (const u8 *p = unix_arc;;) {
+        u32 taille = *(const u32 *)p; u16 mode = *(const u16 *)(p + 4), ln = *(const u16 *)(p + 6);
+        if (!mode) return;
+        const char *nom = (const char *)p + 8;
+        const u8 *donnees = p + 8 + ((ln + 3) & ~3);
+        struct inode *ip;
+        if (S_ISDIR(mode)) {
+            if (fs_mkdir(nom, mode & 07777) || namei(nom, &ip)) panique("installation de V6/V7");
+            ip->mode = mode;
+        } else if (fs_cree(nom, mode, 0, &ip) || inode_ecrit(ip, donnees, 0, taille) != taille) panique("installation de V6/V7");
+        p = donnees + ((taille + 3) & ~3);
+    }
+}
+
 static void installe(void)
 {
     static const char *dirs[] = { "/bin", "/dev", "/tmp", "/etc", "/home", "/home/invite", "/dev/shm", "/dev/mqueue", "/dev/sem", "/var", "/var/log" };
@@ -135,12 +153,13 @@ static void installe(void)
         if (fs_cree(p, S_IFREG | 0755, 0, &ip) || inode_ecrit(ip, b->debut, 0, b->fin - b->debut) != b->fin - b->debut)
             panique("installation de /bin");
     }
+    installe_unix();
     static const char passwd[] = "root:x:0:0:root:/:/bin/sh\ninvite:x:1000:1000:invite:/home/invite:/bin/sh\n";
     static const char group[] = "root:x:0:root\ninvite:x:1000:\nutilisateurs:x:100:invite\n";
     fs_cree("/etc/passwd", S_IFREG | 0644, 0, &ip); inode_ecrit(ip, passwd, 0, sizeof passwd - 1);
     fs_cree("/etc/group", S_IFREG | 0644, 0, &ip); inode_ecrit(ip, group, 0, sizeof group - 1);
     static const char motd[] = "Bienvenue sur " SYSTEME ". Tapez : aide\n";
-    static const char profil[] = "PS1='" VERSION_COTE ":$PWD# '\n";
+    static const char profil[] = "PS1='" INVITE "# '\n";
     fs_cree("/etc/motd", S_IFREG | 0644, 0, &ip); inode_ecrit(ip, motd, 0, sizeof motd - 1);
     fs_cree("/etc/profile", S_IFREG | 0644, 0, &ip); inode_ecrit(ip, profil, 0, sizeof profil - 1);
 }
@@ -181,8 +200,11 @@ void kmain(u32 magie, const u32 *mbi)
     p->cwd = iget(racine); p->umask = 022;
     cur = p;
     moi = fil_alloue(p); moi->tid = p->pid;
-    static char *argv[] = { "init", NULL }, *envp[] = { "PATH=/bin", "HOME=/", "LOGNAME=root", "TERM=vt100", NULL, NULL };
-    if (sans_echec) envp[4] = "SANS_ECHEC=1";
+    static char *argv[] = { "init", NULL }, *envp[] = { "PATH=/bin", "HOME=/", "LOGNAME=root", "TERM=vt100", NULL, NULL, NULL };
+    int n = 4;
+    if (sans_echec) envp[n++] = "SANS_ECHEC=1";
+    if (option(magie, mbi, "unix6")) envp[n++] = "UNIX=6";
+    else if (option(magie, mbi, "unix7")) envp[n++] = "UNIX=7";
     if (exec_noyau("/bin/init", argv, envp)) panique("impossible de lancer /bin/init");
     moi->etat = F_PRET;
     vm_noyau(); cur = NULL; moi = NULL;

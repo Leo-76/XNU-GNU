@@ -27,6 +27,7 @@ void lancer(const struct choix *c, const u32 *mbi)
     if (c->serie) ajoute(ligne, "serie ");
     if (c->qwerty) ajoute(ligne, "qwerty ");
     if (c->silence) ajoute(ligne, "silence ");
+    if (c->unix_v) ajoute(ligne, c->unix_v == 6 ? "unix6 " : "unix7 ");
     info[4] = (u32)ligne;
     quitte_ecran();
     u32 entree = *(u32 *)(image + 24), phoff = *(u32 *)(image + 28);

@@ -9,7 +9,7 @@
 #define NREGION 128
 #define MMAP_BAS  0x48000000UL
 #define MMAP_HAUT 0x7f000000UL
-#define NRAM 512             /* inodes en memoire */
+#define NRAM 1024            /* inodes en memoire */
 #define NINODE (NRAM + 256)   /* puis ceux du disque */
 #define NFILE 256
 #define KPILE 16384
