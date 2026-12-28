@@ -5,33 +5,35 @@ LD = $(CROSS)ld
 OBJCOPY = $(CROSS)objcopy
 COTE ?= xnu
 B = build/$(COTE)
-C = commun/usr
-S = $(COTE)/usr
-COMMUN = -std=gnu11 -Os -ffreestanding -fno-pic -fno-pie -fno-stack-protector -mno-red-zone -fno-asynchronous-unwind-tables -fcf-protection=none -fno-tree-loop-distribute-patterns -Wall -Wextra -Wno-unused-parameter -I$(C)/include -I$(S)/include
-KFLAGS = $(COMMUN) -mgeneral-regs-only -mcmodel=kernel -I$(C)/sys/h -I$(S)/sys/h
-UFLAGS = $(COMMUN) -mcmodel=small -ffunction-sections -I$(C)/src/cmd/sh -I$(S)/src/cmd
+S = sys/compat/$(COTE)
+L = lib/libc/$(COTE)
+COMMUN = -std=gnu11 -Os -ffreestanding -fno-pic -fno-pie -fno-stack-protector -mno-red-zone -fno-asynchronous-unwind-tables -fcf-protection=none -fno-tree-loop-distribute-patterns -Wall -Wextra -Wno-unused-parameter -Iinclude -I$(L)
+KFLAGS = $(COMMUN) -mgeneral-regs-only -mcmodel=kernel -Isys/sys -Isys/dev -I$(S)
+UFLAGS = $(COMMUN) -mcmodel=small -ffunction-sections -Ibin/sh
 
-ENTETES = $(wildcard $(C)/src/cmd/pdp11/*.h $(C)/include/*.h $(S)/include/*.h $(C)/sys/h/*.h $(S)/sys/h/*.h $(C)/src/cmd/sh/*.h $(S)/src/cmd/*.h)
-KDIRS = $(C)/sys/sys $(C)/sys/dev $(S)/sys/sys
-KSRC = $(wildcard $(addsuffix /*.c,$(KDIRS)) $(C)/sys/sys/*.S)
+ENTETES = $(wildcard include/*.h $(L)/*.h $(S)/*.h sys/sys/*.h sys/dev/*.h bin/sh/*.h usr.bin/pdp11/*.h)
+KDIRS = sys/kern sys/vm sys/fs sys/dev $(S)
+KSRC = $(wildcard $(addsuffix /*.c,$(KDIRS)) sys/amd64/*.S)
 # boot.o en premier : il porte l'entete Multiboot
 KOBJ = $(B)/k/boot.o $(filter-out $(B)/k/boot.o,$(addprefix $(B)/k/,$(addsuffix .o,$(notdir $(basename $(KSRC))))))
-LDIRS = $(C)/src/libc/gen $(C)/src/libc/stdio $(C)/src/libc/sys $(S)/src/libc/sys
+LDIRS = lib/libc/gen lib/libc/stdio lib/libc/sys $(L)
 LSRC = $(wildcard $(addsuffix /*.c,$(LDIRS)))
 LOBJ = $(addprefix $(B)/l/,$(addsuffix .o,$(notdir $(basename $(LSRC))))) $(B)/l/crt0.o $(B)/l/retour.o
-SHOBJ = $(patsubst $(C)/src/cmd/sh/%.c,$(B)/sh/%.o,$(wildcard $(C)/src/cmd/sh/*.c))
-CMDS = $(sort $(notdir $(basename $(wildcard $(C)/src/cmd/*.c $(S)/src/cmd/*.c))))
+SHOBJ = $(patsubst bin/sh/%.c,$(B)/sh/%.o,$(wildcard bin/sh/*.c))
+# une commande par dossier : <dossier>/<nom>/<nom>.c, ou <nom>/<cote>/<nom>.c si les cotes different
+CSRC = $(filter-out bin/sh/% usr.bin/pdp11/%,$(foreach d,bin sbin usr.bin tests,$(wildcard $(d)/*/*.c $(d)/*/$(COTE)/*.c)))
+CMDS = $(sort $(notdir $(basename $(CSRC))))
 BINS = $(addprefix $(B)/bin/,sh pdp11 $(CMDS))
-PDP = $(C)/src/cmd/pdp11
-LDU = $(C)/src/libc/csu/user.ld
-LDK = $(C)/sys/conf/linker.ld
+PDP = usr.bin/pdp11
+LDU = lib/libc/csu/user.ld
+LDK = sys/amd64/linker.ld
 
 all: $(B)/noyau.elf
 
 vpath %.c $(KDIRS)
 $(B)/k/%.o: %.c $(ENTETES) | $(B)/k
 	$(CC) $(KFLAGS) -c $< -o $@
-$(B)/k/%.o: $(C)/sys/sys/%.S | $(B)/k
+$(B)/k/%.o: sys/amd64/%.S | $(B)/k
 	$(CC) -c $< -o $@
 
 define regle
@@ -39,13 +41,16 @@ $(B)/$(1)/%.o: $(2)/%.c $(ENTETES) | $(B)/$(1)
 	$$(CC) $$(UFLAGS) -c $$< -o $$@
 endef
 $(foreach d,$(LDIRS),$(eval $(call regle,l,$(d))))
-$(eval $(call regle,sh,$(C)/src/cmd/sh))
+$(eval $(call regle,sh,bin/sh))
 $(eval $(call regle,pdp,$(PDP)))
-$(eval $(call regle,c,$(C)/src/cmd))
-$(eval $(call regle,c,$(S)/src/cmd))
-$(B)/l/crt0.o: $(C)/src/libc/csu/crt0.S | $(B)/l
+define regle_cmd
+$(B)/c/$(basename $(notdir $(1))).o: $(1) $(ENTETES) | $(B)/c
+	$$(CC) $$(UFLAGS) -c $$< -o $$@
+endef
+$(foreach f,$(CSRC),$(eval $(call regle_cmd,$(f))))
+$(B)/l/crt0.o: lib/libc/csu/crt0.S | $(B)/l
 	$(CC) -c $< -o $@
-$(B)/l/retour.o: $(S)/src/libc/sys/retour.S | $(B)/l
+$(B)/l/retour.o: $(L)/retour.S | $(B)/l
 	$(CC) -c $< -o $@
 
 LIER = $(LD) -static -s --gc-sections -z max-page-size=0x1000 -T $(LDU) -o $@ $(filter %.o,$^)
@@ -53,14 +58,14 @@ $(B)/bin/sh: $(SHOBJ) $(LOBJ) $(LDU) | $(B)/bin
 	$(LIER)
 $(B)/bin/pdp11: $(patsubst $(PDP)/%.c,$(B)/pdp/%.o,$(wildcard $(PDP)/*.c)) $(B)/l/setjmp.o $(LOBJ) $(LDU) | $(B)/bin
 	$(LIER)
-$(B)/l/setjmp.o: $(C)/src/libc/gen/setjmp.S | $(B)/l
+$(B)/l/setjmp.o: lib/libc/gen/setjmp.S | $(B)/l
 	$(CC) -c $< -o $@
 $(B)/bin/%: $(B)/c/%.o $(LOBJ) $(LDU) | $(B)/bin
 	$(LIER)
 
 # les programmes sont incorpores au noyau, qui les installe dans /bin au demarrage
-# le disque V6 prepare (voir unix/preparer.py), incorpore au noyau
-build/rk0: unix/v6-gnu-xnu.rk.gz
+# le disque V6 prepare (voir tools/preparer.py), incorpore au noyau
+build/rk0: share/v6/v6-gnu-xnu.rk.gz
 	mkdir -p build && gzip -dc $< > $@
 $(B)/k/binaires.o: $(BINS) build/rk0 | $(B)/k
 	{ echo '.section .rodata'; for p in sh pdp11 $(CMDS); do printf '.balign 16\nd_%s: .incbin "$(B)/bin/%s"\nf_%s:\nn_%s: .asciz "%s"\n' $$p $$p $$p $$p $$p; done; \
@@ -77,14 +82,14 @@ $(B)/k $(B)/l $(B)/sh $(B)/pdp $(B)/c $(B)/bin:
 	mkdir -p $@
 
 iso:
-	sh construire.sh
+	sh release/construire.sh
 clean:
 	rm -rf build
 .PHONY: all iso clean
 .SECONDARY:
 
 # le chargeur a menu (32 bits)
-BOOT = commun/usr/sys/boot
+BOOT = stand
 CHFLAGS = -m32 -std=gnu11 -Os -ffreestanding -fno-pic -fno-pie -fno-stack-protector -mgeneral-regs-only -fno-asynchronous-unwind-tables -fcf-protection=none -fno-tree-loop-distribute-patterns -finput-charset=UTF-8 -Wall -Wextra
 CHOBJ = build/chargeur/entree.o $(patsubst $(BOOT)/%.c,build/chargeur/%.o,$(wildcard $(BOOT)/*.c))
 chargeur: build/chargeur.elf
