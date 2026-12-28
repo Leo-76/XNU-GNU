@@ -17,3 +17,5 @@ L'entrée 4 lance UNIX V6 sur un PDP-11 émulé. Essayé sous QEMU seulement.
 
 Noyau repris de [osx-noyaux](https://github.com/Leo-76/osx-noyaux) /
 [POSIX-NOYAU-V1](https://github.com/Leo-76/POSIX-NOYAU-V1). Licence MIT ([LICENSE](LICENSE)).
+
+Le dossier [v7/](v7/) garde les mêmes sources rangées façon UNIX V7.
